@@ -205,3 +205,132 @@ class GeocoderAndAPITests(TestCase):
     def test_invalid_payload_returns_400(self):
         resp = self.client.post('/api/route/', {'start': ''}, format='json')
         self.assertEqual(resp.status_code, 400)
+
+    def test_non_us_origin_returns_400(self):
+        resp = self.client.post(
+            '/api/route/',
+            {'start': '51.5074, -0.1278', 'finish': 'New York, NY'},
+            format='json',
+        )
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn('outside the United States', resp.json()['error'])
+
+    @patch('routing.services.planner.fetch_driving_route')
+    def test_trip_under_500_miles_returns_zero_stops(self, mock_route):
+        mock_route.return_value = RouteResult(
+            distance_miles=240.0,
+            duration_minutes=220.0,
+            coordinates=[
+                (-74.00597, 40.71427),
+                (-74.1724, 40.7357),
+                (-76.5, 41.0),
+            ],
+            external_calls=1,
+        )
+        resp = self.client.post(
+            '/api/route/',
+            {'start': 'New York, NY', 'finish': '41.0, -76.5'},
+            format='json',
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data['fuel_stops'], [])
+        self.assertEqual(data['fuel_summary']['stops_count'], 0)
+        self.assertEqual(data['fuel_summary']['total_gallons_consumed'], 24.0)
+        self.assertEqual(data['fuel_summary']['total_fuel_cost_usd'], round(24.0 * 3.20, 2))
+
+    @patch('routing.services.planner.fetch_driving_route')
+    def test_coast_to_coast_every_gap_under_500_miles_and_weighted_cost(self, mock_route):
+        # Create a 2,800-mile synthetic coast-to-coast route with stations spaced every ~200 miles
+        FuelStation.objects.all().delete()
+        coords = []
+        prices = [3.25, 3.10, 2.95, 3.05, 2.80, 2.90, 3.15, 3.30, 3.20, 2.99, 3.12, 3.40, 3.35]
+        for idx, price in enumerate(prices):
+            lon = -74.0 - idx * 3.4
+            lat = 40.7 - idx * 0.5
+            coords.append((lon, lat))
+            FuelStation.objects.create(
+                opis_id=2000 + idx,
+                name=f'Coast Stop {idx}',
+                address=f'I-80 EXIT {idx}',
+                city=f'City{idx}',
+                state='IA',
+                rack_id=500,
+                retail_price=price,
+                latitude=lat,
+                longitude=lon,
+            )
+        coords.append((-118.24368, 34.05223))
+        station_index.reset()
+
+        total_miles = 2800.0
+        mock_route.return_value = RouteResult(
+            distance_miles=total_miles,
+            duration_minutes=2500.0,
+            coordinates=coords,
+            external_calls=1,
+        )
+
+        resp = self.client.post(
+            '/api/route/',
+            {'start': '40.7, -74.0', 'finish': '34.05223, -118.24368'},
+            format='json',
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        stops = data['fuel_stops']
+        self.assertGreaterEqual(len(stops), 5)
+
+        # Verify every gap (start -> stop 1, stop i -> stop i+1, last stop -> finish) <= 500 miles
+        prev_mile = 0.0
+        for stop in stops:
+            gap = stop['mile_marker'] - prev_mile
+            self.assertLessEqual(gap, 500.001)
+            prev_mile = stop['mile_marker']
+        self.assertLessEqual(total_miles - prev_mile, 500.001)
+
+        # Verify total fuel cost == (miles / 10) * weighted average price
+        fs = data['fuel_summary']
+        expected_gallons = total_miles / 10.0
+        self.assertAlmostEqual(fs['total_gallons_consumed'], expected_gallons, places=2)
+
+        weighted_numerator = sum(s['gallons_purchased'] * s['price_per_gallon'] for s in stops)
+        weighted_numerator += fs['starting_tank_gallons_used'] * fs['starting_tank_price_per_gallon']
+        weighted_price = weighted_numerator / expected_gallons
+        self.assertAlmostEqual(fs['total_fuel_cost_usd'], round(expected_gallons * weighted_price, 2), delta=0.02)
+
+    @patch('routing.services.osrm_client._SESSION.get')
+    def test_osrm_fallback_when_primary_fails(self, mock_get):
+        import requests as req_lib
+
+        class FakeResp:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return {
+                    'code': 'Ok',
+                    'routes': [
+                        {
+                            'distance': 160934.4,
+                            'duration': 5400.0,
+                            'geometry': {
+                                'coordinates': [[-74.00597, 40.71427], [-75.16522, 39.95258]]
+                            },
+                        }
+                    ],
+                }
+
+        # Primary fails twice (initial + 1 retry), fallback succeeds on 3rd call
+        mock_get.side_effect = [
+            req_lib.Timeout('primary timeout'),
+            req_lib.Timeout('primary retry timeout'),
+            FakeResp(),
+        ]
+        resp = self.client.post(
+            '/api/route/',
+            {'start': 'New York, NY', 'finish': '39.95258, -75.16522'},
+            format='json',
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(mock_get.call_count, 3)

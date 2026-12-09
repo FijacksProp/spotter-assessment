@@ -220,7 +220,7 @@ def optimize_fuel_stops(
     corridor_miles_used: float,
     max_range_miles: float = 500.0,
     mpg: float = 10.0,
-    stop_penalty_usd: float = 3.5,
+    stop_penalty_usd: float = 0.0,
 ) -> OptimizationResult:
     """Compute the cost-optimal sequence of fuel stops along a route."""
     tank_capacity_gallons = max_range_miles / mpg

@@ -1,6 +1,6 @@
 # Spotter Fuel-Optimized Route Planner API
 
-A high-performance **Django 6.0 + Django REST Framework** API that calculates driving routes between any two locations in the USA, finds the most cost-effective fuel stops along the route (respecting a **500-mile maximum range** and **10 MPG** fuel economy), and returns both an interactive **Leaflet.js map** and **GeoJSON** route data.
+A high-performance **Django 6.1.4 + Django REST Framework** API that calculates driving routes between any two locations in the USA, finds the most cost-effective fuel stops along the route (respecting a **500-mile maximum range** and **10 MPG** fuel economy), and returns both an interactive **Leaflet.js map** and **GeoJSON** route data.
 
 ---
 
@@ -9,14 +9,15 @@ A high-performance **Django 6.0 + Django REST Framework** API that calculates dr
 1. **Minimal External API Calls (1 call ideal, ≤ 3 worst-case):**
    - **Pre-geocoded Fuel Stations (`6,626` unique US truck stops):** All US stations from `data/fuel-prices-for-be-assessment.csv` were deduplicated by `OPIS Truckstop ID` (taking the lowest retail price per station) and pre-geocoded offline using GeoNames US populated places + Nominatim fallback into `data/geocoded_stations.csv` and SQLite. Canadian stations in the raw CSV are filtered out since routing is restricted to the USA.
    - **Local US City Geocoder (`21,900` US cities):** Standard `"City, ST"` inputs (e.g., `"New York, NY"`, `"Los Angeles, CA"`, `"Chicago, IL"`) resolve locally in `< 1 ms` with **0 external API calls**. Arbitrary street addresses fall back to cached **Nominatim** (`countrycodes=us`) — at most 1 call per unknown endpoint.
-   - **Single-Call Routing via OSRM:** Uses the free **OSRM** public routing API (`router.project-osrm.org`) with `overview=full&geometries=geojson` — **1 routing API call per route** (cached in memory for repeat queries and map rendering).
+   - **Single-Call Routing via OSRM with Graceful Fallback:** Uses the free **OSRM** public routing API (`router.project-osrm.org`) with `overview=full&geometries=geojson` — **1 routing API call per route** (cached in memory for repeat queries and map rendering). Because OSRM's public demo server can occasionally rate-limit or time out, `osrm_client.py` automatically retries once and falls back to `https://routing.openstreetmap.de/routed-car` (configurable via `OSRM_BASE_URL` and `OSRM_FALLBACK_URL`), returning a clean `503 Service Unavailable` if both are unreachable.
 
 2. **Sub-50ms Spatial Filtering & Fuel Optimization:**
    - **3D Unit-Sphere `cKDTree` (`scipy.spatial`):** All 6,626 fuel stations are indexed in an in-memory KD-tree, filtering corridor stations within 15 miles of a 3,000-mile route polyline in **~2–5 ms**.
-   - **Pareto-Pruned Dijkstra Optimizer:** Finds the cost-optimal sequence of fuel stops within the 500-mile tank constraint. A small configurable stop-convenience penalty (`STOP_PENALTY_USD = 3.50`, configurable in `config/settings.py`) avoids impractical 1-gallon micro-stops while keeping coast-to-coast trips near the theoretical global cost minimum in **~30 ms**.
+   - **Pareto-Pruned Dijkstra Optimizer:** Finds the exact cost-optimal sequence of fuel stops within the 500-mile tank constraint. By default `STOP_PENALTY_USD = 0.0` (pure mathematical cost minimum); you can optionally pass `stop_penalty` in the request (e.g., `3.5` to trade a few dollars for fewer highway stops).
    - **Transparent Fuel Accounting:**
      - Vehicle starts with a full 50-gallon tank (500-mile range) and arrives with 0 gallons remaining after en-route stops.
-     - Returns both `en_route_fuel_cost_usd` (sum of fuel pumped at en-route stops) and `total_fuel_cost_usd` (all `total_distance_miles / 10` gallons consumed on the trip).
+     - Returns both `en_route_fuel_cost_usd` (actual money pumped at en-route stations) and `total_fuel_cost_usd` (all `total_distance_miles / 10` gallons consumed on the trip).
+     - The starting tank's fuel (`starting_tank_fuel_cost_usd`) is priced at `starting_tank_price_per_gallon` from the nearest station within 25 miles of the origin (`starting_reference_station`, or the route's corridor average if none is nearby), and documented in `fuel_accounting_note`.
 
 ---
 
@@ -84,9 +85,11 @@ python manage.py test
 {
   "start": "New York, NY",
   "finish": "Los Angeles, CA",
+  "stop_penalty": 0.0,
   "include_geojson": true
 }
 ```
+- `stop_penalty` *(optional, float >= 0, default `0.0`)*: Extra USD weight per stop; `0.0` guarantees the exact global minimum fuel cost, while a small value like `3.5` trades a few dollars for fewer highway stops.
 Supported location formats: `"City, ST"`, `"City, State"`, full US street addresses, or `"lat,lon"`.
 
 **Response (`200 OK`):**

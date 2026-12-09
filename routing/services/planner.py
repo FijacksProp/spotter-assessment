@@ -27,7 +27,11 @@ def _serialize_station(station) -> dict | None:
     }
 
 
-def plan_fuel_optimized_route(start_input: Any, finish_input: Any) -> dict:
+def plan_fuel_optimized_route(
+    start_input: Any,
+    finish_input: Any,
+    stop_penalty: float | None = None,
+) -> dict:
     """End-to-end orchestration: resolve locations, fetch route, optimize stops, and cache map."""
     t_start = time.perf_counter()
 
@@ -52,7 +56,9 @@ def plan_fuel_optimized_route(start_input: Any, finish_input: Any) -> dict:
     max_corridor = cfg['MAX_CORRIDOR_RADIUS_MILES']
     max_range = cfg['MAX_RANGE_MILES']
     mpg = cfg['VEHICLE_MPG']
-    stop_penalty = cfg.get('STOP_PENALTY_USD', 3.5)
+    effective_stop_penalty = float(
+        stop_penalty if stop_penalty is not None else cfg.get('STOP_PENALTY_USD', 0.0)
+    )
 
     candidates = station_index.find_stations_along_route(
         route_coords=route.coordinates,
@@ -73,7 +79,7 @@ def plan_fuel_optimized_route(start_input: Any, finish_input: Any) -> dict:
             corridor_miles_used=corridor_miles,
             max_range_miles=max_range,
             mpg=mpg,
-            stop_penalty_usd=stop_penalty,
+            stop_penalty_usd=effective_stop_penalty,
         )
     except NoFeasibleFuelPlanError:
         corridor_miles = max_corridor
@@ -89,7 +95,7 @@ def plan_fuel_optimized_route(start_input: Any, finish_input: Any) -> dict:
             corridor_miles_used=corridor_miles,
             max_range_miles=max_range,
             mpg=mpg,
-            stop_penalty_usd=stop_penalty,
+            stop_penalty_usd=effective_stop_penalty,
         )
 
     geojson = build_route_geojson(
@@ -101,7 +107,7 @@ def plan_fuel_optimized_route(start_input: Any, finish_input: Any) -> dict:
     )
 
     route_id = hashlib.sha256(
-        f'{start_loc.latitude:.4f},{start_loc.longitude:.4f}->{finish_loc.latitude:.4f},{finish_loc.longitude:.4f}'.encode('utf-8')
+        f'{start_loc.latitude:.4f},{start_loc.longitude:.4f}->{finish_loc.latitude:.4f},{finish_loc.longitude:.4f}:p={effective_stop_penalty:.2f}'.encode('utf-8')
     ).hexdigest()[:16]
 
     elapsed_ms = round((time.perf_counter() - t_start) * 1000, 2)
@@ -137,8 +143,19 @@ def plan_fuel_optimized_route(start_input: Any, finish_input: Any) -> dict:
             'starting_tank_gallons_used': optimization.starting_tank_gallons_used,
             'en_route_fuel_cost_usd': optimization.en_route_fuel_cost_usd,
             'starting_tank_fuel_cost_usd': optimization.starting_tank_fuel_cost_usd,
+            'starting_tank_price_per_gallon': (
+                round(optimization.starting_reference_station.retail_price, 4)
+                if optimization.starting_reference_station
+                else None
+            ),
             'total_fuel_cost_usd': optimization.total_fuel_cost_usd,
             'starting_reference_station': _serialize_station(optimization.starting_reference_station),
+            'fuel_accounting_note': (
+                'Vehicle starts with a full 50-gallon (500-mile) tank. Starting tank fuel consumed '
+                'is priced at the cheapest station within 25 miles of the origin '
+                '(starting_reference_station); en_route_fuel_cost_usd reflects only fuel pumped '
+                'at en-route stops.'
+            ),
             'stops_count': len(optimization.fuel_stops),
         },
         'fuel_stops': [
@@ -164,6 +181,7 @@ def plan_fuel_optimized_route(start_input: Any, finish_input: Any) -> dict:
         'map_geojson': geojson,
         'meta': {
             'external_api_calls': external_calls,
+            'stop_penalty_usd': round(effective_stop_penalty, 2),
             'corridor_radius_miles': optimization.corridor_miles_used,
             'candidate_stations_evaluated': optimization.candidate_stations_considered,
             'processing_time_ms': elapsed_ms,

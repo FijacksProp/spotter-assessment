@@ -15,6 +15,16 @@ class RouteRequestSerializer(serializers.Serializer):
         default=True,
         help_text='Whether to include the full GeoJSON FeatureCollection in the JSON response.',
     )
+    stop_penalty = serializers.FloatField(
+        required=False,
+        default=None,
+        allow_null=True,
+        min_value=0.0,
+        help_text=(
+            'Optional per-stop convenience penalty in USD (default 0.0 for exact minimum fuel cost; '
+            'e.g. 3.50 trades a few dollars for fewer highway stops).'
+        ),
+    )
 
     def validate_start(self, value):
         if value is None or (isinstance(value, str) and not value.strip()):

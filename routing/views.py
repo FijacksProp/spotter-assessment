@@ -39,6 +39,8 @@ class RoutePlanAPIView(APIView):
             'finish': request.query_params.get('finish'),
             'include_geojson': request.query_params.get('include_geojson', 'true'),
         }
+        if 'stop_penalty' in request.query_params:
+            data['stop_penalty'] = request.query_params.get('stop_penalty')
         return self._handle_request(request, data)
 
     def post(self, request):
@@ -55,15 +57,23 @@ class RoutePlanAPIView(APIView):
         start = serializer.validated_data['start']
         finish = serializer.validated_data['finish']
         include_geojson = serializer.validated_data.get('include_geojson', True)
+        stop_penalty = serializer.validated_data.get('stop_penalty')
 
         try:
-            result = plan_fuel_optimized_route(start_input=start, finish_input=finish)
+            result = plan_fuel_optimized_route(
+                start_input=start,
+                finish_input=finish,
+                stop_penalty=stop_penalty,
+            )
         except LocationValidationError as exc:
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except NoFeasibleFuelPlanError as exc:
             return Response({'error': str(exc)}, status=status.HTTP_422_UNPROCESSABLE_ENTITY)
         except RoutingServiceError as exc:
-            return Response({'error': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+            return Response(
+                {'error': str(exc)},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
 
         map_url = request.build_absolute_uri(
             reverse('route-map', kwargs={'route_id': result['route_id']})
@@ -87,9 +97,15 @@ class RouteMapView(View):
         if result is None:
             start = request.GET.get('start')
             finish = request.GET.get('finish')
+            stop_penalty_raw = request.GET.get('stop_penalty')
+            stop_penalty = float(stop_penalty_raw) if stop_penalty_raw is not None else None
             if start and finish:
                 try:
-                    result = plan_fuel_optimized_route(start_input=start, finish_input=finish)
+                    result = plan_fuel_optimized_route(
+                        start_input=start,
+                        finish_input=finish,
+                        stop_penalty=stop_penalty,
+                    )
                 except (LocationValidationError, NoFeasibleFuelPlanError, RoutingServiceError) as exc:
                     return render(
                         request,

@@ -152,8 +152,11 @@ FUEL_ROUTING = {
     'VEHICLE_MPG': 10.0,
     'CORRIDOR_RADIUS_MILES': 15.0,
     'MAX_CORRIDOR_RADIUS_MILES': 35.0,
-    'STOP_PENALTY_USD': 3.5,
+    'STOP_PENALTY_USD': 0.0,
     'OSRM_BASE_URL': os.environ.get('OSRM_BASE_URL', 'https://router.project-osrm.org'),
+    'OSRM_FALLBACK_URL': os.environ.get(
+        'OSRM_FALLBACK_URL', 'https://routing.openstreetmap.de/routed-car'
+    ),
     'NOMINATIM_BASE_URL': os.environ.get('NOMINATIM_BASE_URL', 'https://nominatim.openstreetmap.org'),
     'REQUEST_TIMEOUT_SECONDS': 15,
 }

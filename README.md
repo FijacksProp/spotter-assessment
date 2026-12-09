@@ -17,7 +17,8 @@ A high-performance **Django 6.1.4 + Django REST Framework** API that calculates 
    - **Transparent Fuel Accounting:**
      - Vehicle starts with a full 50-gallon tank (500-mile range) and arrives with 0 gallons remaining after en-route stops.
      - Returns both `en_route_fuel_cost_usd` (actual money pumped at en-route stations) and `total_fuel_cost_usd` (all `total_distance_miles / 10` gallons consumed on the trip).
-     - The starting tank's fuel (`starting_tank_fuel_cost_usd`) is priced at `starting_tank_price_per_gallon` from the nearest station within 25 miles of the origin (`starting_reference_station`, or the route's corridor average if none is nearby), and documented in `fuel_accounting_note`.
+     - The starting tank's fuel (`starting_tank_fuel_cost_usd`) is priced at `starting_tank_price_per_gallon` from the cheapest station within 25 miles of the origin (`starting_reference_station`, or the route's corridor average if none is within 25 miles), and documented in `fuel_accounting_note`.
+   - **Corridor & Detour Simplification:** Each stop records `detour_miles` (perpendicular off-route distance within the 15-mile corridor, up to 30 miles round-trip) for transparency; as a deliberate corridor simplification, `detour_miles` is not charged against the 500-mile tank range or total fuel consumption.
 
 ---
 
@@ -94,7 +95,7 @@ Supported location formats: `"City, ST"`, `"City, State"`, full US street addres
 
 **Response (`200 OK`):**
 - `route_summary`: `total_distance_miles`, `estimated_duration_minutes`, `estimated_duration_hours`
-- `fuel_summary`: `total_gallons_consumed`, `gallons_purchased_en_route`, `en_route_fuel_cost_usd`, `starting_tank_fuel_cost_usd`, `total_fuel_cost_usd`, `stops_count`
+- `fuel_summary`: `total_gallons_consumed`, `gallons_purchased_en_route`, `en_route_fuel_cost_usd`, `starting_tank_gallons_used`, `starting_tank_price_per_gallon`, `starting_tank_fuel_cost_usd`, `starting_reference_station`, `total_fuel_cost_usd`, `stops_count`, `fuel_accounting_note`
 - `fuel_stops`: ordered list of optimal stops with `opis_id`, `name`, `address`, `city`, `state`, `mile_marker`, `detour_miles`, `price_per_gallon`, `gallons_purchased`, `cost_usd`
 - `map_url`: direct URL to open the interactive **Leaflet.js** route & fuel-stop map in a browser
 - `map_geojson`: RFC 7946 GeoJSON `FeatureCollection` (route line + start/finish + numbered fuel stops)

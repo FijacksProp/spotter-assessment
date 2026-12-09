@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*$py.class
+db.sqlite3
+*.sqlite3-journal
+.venv/
+venv/
+.env
+.DS_Store
+data/geonames/
+*.log

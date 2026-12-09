@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="no-referrer-when-downgrade" />
+  <title>Spotter Fuel-Optimized Route Map</title>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; background: #f8fafc; }
+    #layout { display: flex; height: 100vh; width: 100vw; }
+    #sidebar {
+      width: 370px;
+      background: #ffffff;
+      border-right: 1px solid #e2e8f0;
+      padding: 20px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    #map { flex: 1; height: 100%; }
+    h1 { font-size: 18px; font-weight: 700; color: #0f172a; letter-spacing: -0.01em; }
+    .sub { font-size: 13px; color: #64748b; margin-top: 4px; }
+    .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .card {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 12px;
+    }
+    .card-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: #64748b; }
+    .card-val { font-size: 18px; font-weight: 700; color: #0f172a; margin-top: 4px; }
+    .card-val.highlight { color: #059669; }
+    .stops-title { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #475569; margin-top: 4px; }
+    .stop-item {
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 12px;
+      background: #ffffff;
+      font-size: 13px;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .stop-item:hover {
+      border-color: #cbd5e1;
+      background: #f8fafc;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+    }
+    .stop-head { font-weight: 600; color: #0f172a; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .stop-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .stop-num {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-width: 22px; height: 22px; padding: 0 6px;
+      border-radius: 6px; background: #0f172a; color: #ffffff;
+      font-size: 11px; font-weight: 700; flex-shrink: 0;
+    }
+    .stop-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .stop-price { font-weight: 700; color: #059669; white-space: nowrap; font-size: 13px; }
+    .stop-meta { color: #475569; margin-top: 6px; font-size: 12px; line-height: 1.5; padding-left: 30px; }
+    .fuel-badge {
+      background: #0f172a; color: #fff; font-weight: 700; font-size: 12px;
+      border-radius: 999px; width: 26px; height: 26px; display: flex;
+      align-items: center; justify-content: center; border: 2px solid #fff;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+    }
+    .endpoint-badge {
+      display: inline-block;
+      color: #fff; font-weight: 700; font-size: 11px; padding: 4px 10px;
+      border-radius: 999px; border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+      white-space: nowrap; letter-spacing: 0.03em;
+    }
+    .error-box { padding: 24px; color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; margin: 24px; border-radius: 10px; }
+    @media (max-width: 800px) {
+      #layout { flex-direction: column-reverse; }
+      #sidebar { width: 100%; height: 42vh; border-right: none; border-top: 1px solid #e2e8f0; }
+      #map { height: 58vh; }
+    }
+  </style>
+</head>
+<body>
+  {% if error %}
+    <div class="error-box">
+      <strong>Error:</strong> {{ error }}
+    </div>
+  {% else %}
+    <div id="layout">
+      <aside id="sidebar">
+        <div>
+          <h1>Fuel-Optimized Route</h1>
+          <div class="sub">{{ result.start.display_name }} &rarr; {{ result.finish.display_name }}</div>
+        </div>
+
+        <div class="cards">
+          <div class="card">
+            <div class="card-label">Distance</div>
+            <div class="card-val">{{ result.route_summary.total_distance_miles }} mi</div>
+          </div>
+          <div class="card">
+            <div class="card-label">Drive Time</div>
+            <div class="card-val">{{ result.route_summary.estimated_duration_hours }} hrs</div>
+          </div>
+          <div class="card">
+            <div class="card-label">Total Fuel Used</div>
+            <div class="card-val">{{ result.fuel_summary.total_gallons_consumed }} gal</div>
+          </div>
+          <div class="card">
+            <div class="card-label">Total Fuel Cost</div>
+            <div class="card-val highlight">${{ result.fuel_summary.total_fuel_cost_usd }}</div>
+          </div>
+        </div>
+
+        <div class="card" style="font-size:12px; color:#475569; line-height:1.5;">
+          <div><strong>Vehicle:</strong> {{ result.fuel_summary.vehicle_max_range_miles }} mi range &middot; {{ result.fuel_summary.vehicle_mpg }} MPG</div>
+          <div><strong>En-route pumped:</strong> {{ result.fuel_summary.gallons_purchased_en_route }} gal (${{ result.fuel_summary.en_route_fuel_cost_usd }})</div>
+          <div><strong>Starting tank used:</strong> {{ result.fuel_summary.starting_tank_gallons_used }} gal (${{ result.fuel_summary.starting_tank_fuel_cost_usd }})</div>
+        </div>
+
+        <div class="stops-title">Optimal Fuel Stops ({{ result.fuel_summary.stops_count }})</div>
+        {% if result.fuel_stops %}
+          {% for stop in result.fuel_stops %}
+            <div class="stop-item" onclick="focusStop({{ stop.latitude }}, {{ stop.longitude }})">
+              <div class="stop-head">
+                <div class="stop-title">
+                  <span class="stop-num">{{ stop.stop_number }}</span>
+                  <span class="stop-name">{{ stop.name }}</span>
+                </div>
+                <span class="stop-price">${{ stop.price_per_gallon }}/gal</span>
+              </div>
+              <div class="stop-meta">
+                {{ stop.address }}, {{ stop.city }}, {{ stop.state }}<br/>
+                Mile {{ stop.mile_marker }} &middot; Pump <strong>{{ stop.gallons_purchased }} gal</strong> &middot; Cost <strong>${{ stop.cost_usd }}</strong>
+              </div>
+            </div>
+          {% endfor %}
+        {% else %}
+          <div class="sub">Trip is within the 500-mile single-tank range &mdash; no en-route stops required.</div>
+        {% endif %}
+      </aside>
+      <div id="map"></div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+    <script>
+      const geojson = {{ geojson_json|safe }};
+      const map = L.map('map');
+
+      const esriStreet = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+        maxZoom: 18,
+        attribution: 'Tiles &copy; Esri &mdash; Source: Esri, HERE, Garmin, USGS, Intermap, INCREMENT P, NRCan'
+      });
+
+      const esriTopo = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}', {
+        maxZoom: 18,
+        attribution: 'Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ, TomTom, Intermap, iPC, USGS'
+      });
+
+      const esriGray = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+        maxZoom: 16,
+        attribution: 'Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ'
+      });
+
+      const usgsTopo = L.tileLayer('https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}', {
+        maxZoom: 16,
+        attribution: 'Tiles courtesy of the <a href="https://usgs.gov/">U.S. Geological Survey</a>'
+      });
+
+      esriStreet.addTo(map);
+      L.control.layers({
+        'Street Map (Default)': esriStreet,
+        'Topographic': esriTopo,
+        'Light Gray': esriGray,
+        'USGS Topo': usgsTopo
+      }).addTo(map);
+
+      const routeLayer = L.geoJSON(geojson, {
+        style: function (feature) {
+          if (feature.properties.feature_type === 'route') {
+            return { color: '#2563eb', weight: 5, opacity: 0.88 };
+          }
+        },
+        pointToLayer: function (feature, latlng) {
+          const props = feature.properties;
+          if (props.feature_type === 'start') {
+            return L.marker(latlng, {
+              icon: L.divIcon({
+                className: '',
+                html: '<div class="endpoint-badge" style="background:#16a34a;">START</div>',
+                iconSize: null,
+                iconAnchor: [28, 13]
+              })
+            }).bindPopup(`<strong>Start:</strong> ${props.name}`);
+          }
+          if (props.feature_type === 'finish') {
+            return L.marker(latlng, {
+              icon: L.divIcon({
+                className: '',
+                html: '<div class="endpoint-badge" style="background:#dc2626;">FINISH</div>',
+                iconSize: null,
+                iconAnchor: [30, 13]
+              })
+            }).bindPopup(`<strong>Finish:</strong> ${props.name}`);
+          }
+          return L.marker(latlng, {
+            icon: L.divIcon({
+              className: '',
+              html: `<div class="fuel-badge">${props.stop_number}</div>`,
+              iconSize: [26, 26],
+              iconAnchor: [13, 13]
+            })
+          }).bindPopup(
+            `<strong>#${props.stop_number} ${props.name}</strong><br/>` +
+            `${props.address}<br/>${props.city}, ${props.state}<br/>` +
+            `Mile: ${props.mile_marker}<br/>` +
+            `Price: $${props.price_per_gallon}/gal<br/>` +
+            `Buy: ${props.gallons_purchased} gal ($${props.cost_usd})`
+          );
+        }
+      }).addTo(map);
+
+      map.fitBounds(routeLayer.getBounds(), { padding: [36, 36] });
+
+      function focusStop(lat, lon) {
+        map.setView([lat, lon], 10, { animate: true });
+      }
+    </script>
+  {% endif %}
+</body>
+</html>
